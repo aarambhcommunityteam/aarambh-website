@@ -2,7 +2,11 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "cleanUrls": true,
   "trailingSlash": false,
-  "functions": { "api/product-testing.js": { "maxDuration": 30 } },
+  "functions": {
+    "api/product-testing.js": { "maxDuration": 30 },
+    "api/innovex.js": { "maxDuration": 30 },
+    "api/innovex-admin.js": { "maxDuration": 30 }
+  },
   "rewrites": [
     {
       "source": "/((?!api(?:/|$)).*)",
