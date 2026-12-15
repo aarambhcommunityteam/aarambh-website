@@ -28,9 +28,14 @@ const routes = [
   '/product-testing',
   '/product-testing/students',
   '/product-testing/startups',
+  '/aarambh-innovex2026',
 ];
 
 const pageMetadata = {
+  '/aarambh-innovex2026': {
+    title: 'AARAMBH INNOVEX 2026 | Innovation. Enterprise. Experience.',
+    description: 'A two-day startup and food exhibition at VBIT Campus, Hyderabad, 28–29 December 2026. Free entry for visitors.',
+  },
   '/product-testing': {
     title: 'Product Testing | AARAMBH Community',
     description: 'Connect student perspectives with early-stage products. Apply as a student tester or a startup for AARAMBH’s first product-testing pilot.',
