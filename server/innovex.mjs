@@ -152,17 +152,70 @@ export function createInnovexHandler({ env = process.env, fetcher = fetch, now =
       {to:[data.email],subject:`AARAMBH INNOVEX 2026 — submission received (${reference})`,text:`Hello ${name},\n\nWe received your ${body.kind==='visitor'?'visitor registration':body.kind==='sponsor'?'sponsorship enquiry':`${body.kind} exhibitor application`} for AARAMBH INNOVEX 2026.\n\nReference: ${reference}\n${stallNumber?`Requested stall: ${stallNumber} (not confirmed)\n`:''}Fee: ${fee}\n\nThe AARAMBH team will review your submission and contact you. A stall is not booked or confirmed by this application. Please keep this reference for follow-up.\n\nAARAMBH Community`},
     ];
     const table=body.kind==='startup'||body.kind==='food'?'innovex_exhibitor_applications':body.kind==='visitor'?'innovex_visitor_registrations':'innovex_sponsor_enquiries';
-    try {
-      for (let index=0;index<emails.length;index++) {
-        const response=await fetcher('https://api.resend.com/emails',{method:'POST',headers:{Authorization:`Bearer ${env.RESEND_API_KEY}`,'Content-Type':'application/json','Idempotency-Key':`innovex/${body.submissionKey}/${index}`},body:JSON.stringify({from,...emails[index]}),signal:AbortSignal.timeout(10000)});
-        const result=await response.json();
-        if (!response.ok || typeof result?.id!=='string' || !result.id.trim()) throw new Error('email rejected');
+    const processDelivery=async(messageType,email)=>{
+      const deliveryFilter=`submission_kind=eq.${encodeURIComponent(body.kind)}&submission_key=eq.${encodeURIComponent(body.submissionKey)}&message_type=eq.${messageType}`;
+      let claim;
+      try {
+        claim=await db('rpc/claim_innovex_email_delivery',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({p_submission_kind:body.kind,p_submission_key:body.submissionKey,p_message_type:messageType})});
+      } catch { return {status:'unavailable',retryable:true}; }
+      if(!claim?.should_send)return {status:claim?.status||'unavailable',retryAfterSeconds:claim?.retry_after_seconds,retryable:claim?.status==='failed'||claim?.status==='sending'};
+      let requestPayload;
+      try {
+        // Freeze the provider body on first attempt so a later retry uses the
+        // exact same sender, recipient, subject, and content with its key.
+        await db(`innovex_email_deliveries?${deliveryFilter}&request_payload=is.null`,{method:'PATCH',headers:{'Content-Type':'application/json','Prefer':'return=minimal'},body:JSON.stringify({request_payload:JSON.stringify({from,...email}),updated_at:new Date(timestamp).toISOString()})});
+        const rows=await db(`innovex_email_deliveries?select=request_payload&${deliveryFilter}&limit=1`);
+        requestPayload=rows?.[0]?.request_payload;
+        if(!requestPayload)return {status:'sending',retryAfterSeconds:30,retryable:true};
+      } catch { return {status:'sending',retryAfterSeconds:30,retryable:true}; }
+      const requestBody=requestPayload;
+      let response,result;
+      try {
+        response=await fetcher('https://api.resend.com/emails',{method:'POST',headers:{Authorization:`Bearer ${env.RESEND_API_KEY}`,'Content-Type':'application/json','Idempotency-Key':claim.idempotency_key},body:requestBody,signal:AbortSignal.timeout(10000)});
+        result=await response.json();
+      } catch {
+        await db('rpc/finish_innovex_email_delivery',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({p_submission_kind:body.kind,p_submission_key:body.submissionKey,p_message_type:messageType,p_idempotency_key:claim.idempotency_key,p_result:'uncertain',p_provider_email_id:null,p_error:'Provider response could not be confirmed.'})}).catch(()=>{});
+        return {status:'sending',retryAfterSeconds:30,retryable:true};
       }
-      await db(`${table}?submission_key=eq.${encodeURIComponent(body.submissionKey)}`,{method:'PATCH',headers:{'Content-Type':'application/json','Prefer':'return=minimal'},body:JSON.stringify({email_status:'sent',email_sent_at:new Date(timestamp).toISOString(),updated_at:new Date(timestamp).toISOString()})});
-      return respond(200,{success:true,reference});
-    } catch {
-      await db(`${table}?submission_key=eq.${encodeURIComponent(body.submissionKey)}`,{method:'PATCH',headers:{'Content-Type':'application/json','Prefer':'return=minimal'},body:JSON.stringify({email_status:'failed',updated_at:new Date(timestamp).toISOString()})}).catch(()=>{});
-      return respond(502,{message:`${retryMessage} Your reference is ${reference}; keep it if the retry also fails.`});
+      const accepted=response.ok&&typeof result?.id==='string'&&Boolean(result.id.trim());
+      const concurrent= response.status===409 && result?.name==='concurrent_idempotent_requests';
+      const uncertain= !accepted && (response.status>=500 || response.status===408 || response.status===409 || concurrent || (response.ok&&!result?.id));
+      const outcome=accepted?'sent':uncertain?'uncertain':'failed';
+      const safeError=accepted?null:typeof result?.message==='string'?result.message.slice(0,500):'Email provider rejected this message.';
+      try {
+        await db('rpc/finish_innovex_email_delivery',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({p_submission_kind:body.kind,p_submission_key:body.submissionKey,p_message_type:messageType,p_idempotency_key:claim.idempotency_key,p_result:outcome,p_provider_email_id:accepted?result.id:null,p_error:safeError})});
+      } catch {
+        return {status:accepted||uncertain?'sending':'failed',retryAfterSeconds:accepted||uncertain?30:undefined,retryable:true};
+      }
+      return {status:outcome==='uncertain'?'sending':outcome,retryAfterSeconds:outcome==='uncertain'?30:undefined,retryable:outcome!=='sent'};
+    };
+
+    // Each recipient has its own outbox row and idempotency key. Always attempt
+    // both independently; a failure for one address never rolls back or resends
+    // the message already recorded as sent for the other address.
+    const messageTypes=['organizer','applicant'];
+    const attemptResults={};
+    for(let index=0;index<emails.length;index++){
+      attemptResults[messageTypes[index]]=await processDelivery(messageTypes[index],emails[index]);
     }
+
+    let deliveries=[];
+    try {
+      deliveries=await db(`innovex_email_deliveries?select=message_type,status,attempt_count,last_error&submission_kind=eq.${encodeURIComponent(body.kind)}&submission_key=eq.${encodeURIComponent(body.submissionKey)}`)||[];
+    } catch {}
+    const delivery=Object.fromEntries(messageTypes.map(type=>{
+      const row=deliveries.find(item=>item.message_type===type);
+      return [type,{status:row?.status||'unavailable',attemptCount:row?.attempt_count||0,retryAfterSeconds:attemptResults[type]?.retryAfterSeconds}];
+    }));
+    const complete=messageTypes.every(type=>delivery[type].status==='sent');
+    const needsReview=messageTypes.some(type=>delivery[type].status==='unknown');
+    const summary=complete?'sent':messageTypes.some(type=>delivery[type].status==='failed'||delivery[type].status==='unknown')?'failed':'pending';
+    await db(`${table}?submission_key=eq.${encodeURIComponent(body.submissionKey)}`,{method:'PATCH',headers:{'Content-Type':'application/json','Prefer':'return=minimal'},body:JSON.stringify({email_status:summary,email_sent_at:complete?new Date(timestamp).toISOString():null,updated_at:new Date(timestamp).toISOString()})}).catch(()=>{});
+    return respond(200,{
+      success:true,
+      reference,
+      submission:{status:'saved',reference,alreadySubmitted:saved.already_submitted===true},
+      emailDelivery:{complete,messages:delivery,retryable:messageTypes.some(type=>delivery[type].status==='failed'||delivery[type].status==='sending'||delivery[type].status==='pending'||delivery[type].status==='unavailable'),manualReviewRequired:needsReview},
+    });
   };
 }

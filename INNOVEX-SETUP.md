@@ -8,9 +8,9 @@ The read-only audit output supplied on 15 December 2026 shows the existing `publ
 
 Proposed additive migration: `supabase/migrations/202612150001_innovex_event.sql`.
 
-**The migration has not been applied.** Review the SQL file first. Only after review, apply it in the SQL Editor of the existing AARAMBH Supabase project. It creates six `innovex_*` tables, seeds 30 startup and 10 food stalls without overwriting, enables RLS, and adds server-only atomic submission and admin-management functions. The migration deliberately stops with an exception if any of its target table/function names already exist. Do not run it against a different Supabase project.
+**The migration has not been applied.** Review the SQL file first. Only after review, apply it in the SQL Editor of the existing AARAMBH Supabase project. It creates seven `innovex_*` tables, seeds 30 startup and 10 food stalls without overwriting, enables RLS, and adds server-only atomic submission, email-delivery and admin-management functions. `innovex_email_deliveries` stores organizer and applicant delivery states independently; it is private to the service role. The migration deliberately stops with an exception if any of its target table/function names already exist. Do not run it against a different Supabase project.
 
-After applying, confirm the six new tables appear in the Table Editor, that all six have RLS enabled, and that the existing `admin_users`, content tables, policies and records remain unchanged. Database insert/RLS/locking tests require a post-migration connection and are not claimed as complete here.
+After applying, confirm the seven new tables appear in the Table Editor, that all seven have RLS enabled, and that the existing `admin_users`, content tables, policies and records remain unchanged. Database insert/RLS/locking tests require a post-migration connection and are not claimed as complete here.
 
 ## Vercel configuration
 
@@ -25,7 +25,7 @@ In the existing AARAMBH website project, retain its current `VITE_SUPABASE_URL` 
 
 If `INNOVEX_FROM` is omitted, the endpoint falls back to the existing `PRODUCT_TESTING_FROM`. The chosen sender must be verified with Resend. Redeploy after setting environment variables. For local testing, add the values to ignored `.env.local`. Do not paste a service-role key into chat or source control.
 
-The public forms write through server-side RPCs, generate reference IDs, and send the submission to `aarambh.community.team@gmail.com` plus an applicant acknowledgement. Resend idempotency keys pair with the submission key so retrying after a timeout does not create an additional application or duplicate email. A stall selection creates a 30-minute pending hold only; it is never confirmed automatically. Admin approval, manual payment verification and explicit stall confirmation are separate steps.
+The public forms write through server-side RPCs, generate reference IDs, and send the submission to `aarambh.community.team@gmail.com` plus an applicant acknowledgement. The application/registration and two outbox rows are created in the same database transaction. Each recipient has an independent status, attempt counter, persisted Resend idempotency key and frozen request payload in the service-role-only outbox. A delivered message's payload is cleared after acceptance. Successfully accepted messages are skipped on retry; known provider rejections can be retried under a new attempt key. An ambiguous provider result reuses its original key and exact email payload during Resend's documented 24-hour idempotency window. If that result remains ambiguous beyond 23 hours, automatic sending stops, the retained payload is cleared and the delivery is marked `unknown` for manual reconciliation rather than risking a duplicate. A stall selection creates a 30-minute pending hold only; it is never confirmed automatically. Admin approval, manual payment verification and explicit stall confirmation are separate steps.
 
 ## Admin access
 
