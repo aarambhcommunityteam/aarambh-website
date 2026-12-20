@@ -23,23 +23,6 @@ import ImageField from "./ImageField";
 import { saveWithImages } from "../../lib/imageUploads";
 import { contentError } from "../../lib/contentPayloads";
 
-const TEAM_OPTIONS = [
-  "Lead Organizer",
-  "Technical Team",
-  "Events & Operations Team",
-  "PR & Outreach Team",
-  "Social Media & Content Team",
-  "Design & Editing Team",
-  "Disciplinary Committee",
-];
-
-const POSITION_OPTIONS = [
-  { value: "lead", label: "Lead Organizer" },
-  { value: "head", label: "Head" },
-  { value: "co-head", label: "Co-Head" },
-  { value: "executive", label: "Executive" },
-];
-
 const MemberForm = ({ member, onSubmit, onCancel, isLoading, onFileSelect, profileImageFile }) => {
   const [formData, setFormData] = useState({
     name: "",
@@ -50,8 +33,8 @@ const MemberForm = ({ member, onSubmit, onCancel, isLoading, onFileSelect, profi
     x_url: "",
     instagram_url: "",
     bio: "",
-    team_name: "Technical Team",
-    position: "executive",
+    team_name: "",
+    position: "",
     display_order: 0,
     ...member,
   });
@@ -64,12 +47,6 @@ const MemberForm = ({ member, onSubmit, onCancel, isLoading, onFileSelect, profi
     e.preventDefault();
     onSubmit(formData);
   };
-
-  // Adjust position options based on team
-  const availablePositions =
-    formData.team_name === "Lead Organizer"
-      ? POSITION_OPTIONS.filter((p) => p.value === "lead")
-      : POSITION_OPTIONS.filter((p) => p.value !== "lead");
 
   return (
     <form onSubmit={handleSubmit}><fieldset disabled={isLoading} className="space-y-6">
@@ -139,43 +116,30 @@ const MemberForm = ({ member, onSubmit, onCancel, isLoading, onFileSelect, profi
             <label className="text-sm font-semibold text-gray-600 dark:text-gray-300 block mb-2">
               Team <span className="text-red-500">*</span>
             </label>
-            <select
+            <input
+              type="text"
               required
+              maxLength={120}
               value={formData.team_name}
-              onChange={(e) => {
-                handleChange("team_name", e.target.value);
-                // Auto-set position if Lead Organizer
-                if (e.target.value === "Lead Organizer") {
-                  handleChange("position", "lead");
-                }
-              }}
+              onChange={(e) => handleChange("team_name", e.target.value)}
               className="w-full px-4 py-3 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900 text-gray-900 dark:text-white outline-none focus:ring-2 focus:ring-purple-500 transition-all"
-            >
-              {TEAM_OPTIONS.map((team) => (
-                <option key={team} value={team}>
-                  {team}
-                </option>
-              ))}
-            </select>
+              placeholder="e.g. Technical Team"
+            />
           </div>
 
           <div>
             <label className="text-sm font-semibold text-gray-600 dark:text-gray-300 block mb-2">
               Position <span className="text-red-500">*</span>
             </label>
-            <select
+            <input
+              type="text"
               required
+              maxLength={80}
               value={formData.position}
               onChange={(e) => handleChange("position", e.target.value)}
-              disabled={formData.team_name === "Lead Organizer"}
-              className="w-full px-4 py-3 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900 text-gray-900 dark:text-white outline-none focus:ring-2 focus:ring-purple-500 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {availablePositions.map((pos) => (
-                <option key={pos.value} value={pos.value}>
-                  {pos.label}
-                </option>
-              ))}
-            </select>
+              className="w-full px-4 py-3 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900 text-gray-900 dark:text-white outline-none focus:ring-2 focus:ring-purple-500 transition-all"
+              placeholder="e.g. Executive, Mentor, or Lead Organizer"
+            />
           </div>
 
           <div>
@@ -507,6 +471,7 @@ const MembersManager = ({ members, onCreate, onEdit, onDelete, isLoading }) => {
     }
   };
 
+  const teamOptions = [...new Set(members.map((member) => member.team_name).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   const filteredMembers = members.filter((m) => {
     if (filter === "all") return true;
     if (filter === "active") return m.is_active;
@@ -587,7 +552,7 @@ const MembersManager = ({ members, onCreate, onEdit, onDelete, isLoading }) => {
         >
           Active ({members.filter((m) => m.is_active).length})
         </button>
-        {TEAM_OPTIONS.map((team) => (
+        {teamOptions.map((team) => (
           <button
             key={team}
             onClick={() => setFilter(team)}
